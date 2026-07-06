@@ -1,0 +1,1107 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ศึกชิงแชมป์กรองของเสีย - เกมชีววิทยา</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- FontAwesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;600;800&display=swap" rel="stylesheet">
+    <!-- MediaPipe -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    <!-- Tone.js for Audio -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    <!-- html2canvas for Image Download -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+
+    <style>
+        body {
+            font-family: 'Kanit', sans-serif;
+            margin: 0;
+            overflow: hidden;
+            background-color: #0f172a;
+            color: white;
+            touch-action: none; /* Prevent scroll on touch devices */
+        }
+
+        /* Video and Canvas Layers */
+        #input_video {
+            display: none;
+        }
+        #output_canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            object-fit: cover;
+            z-index: 1;
+            transform: scaleX(-1); /* Mirror effect */
+        }
+        
+        /* UI Overlay Layer */
+        #ui_layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 10;
+            pointer-events: none; /* Let canvas capture clicks if needed, though we use hand tracking */
+        }
+        
+        .pointer-events-auto {
+            pointer-events: auto;
+        }
+
+        /* Glassmorphism utility */
+        .glass {
+            background: rgba(255, 255, 255, 0.15);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.3);
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
+        }
+        
+        .glass-dark {
+            background: rgba(15, 23, 42, 0.7);
+            backdrop-filter: blur(16px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        /* Animations */
+        @keyframes float {
+            0% { transform: translateY(0px); }
+            50% { transform: translateY(-10px); }
+            100% { transform: translateY(0px); }
+        }
+        .animate-float {
+            animation: float 3s ease-in-out infinite;
+        }
+
+        @keyframes pulse-glow {
+            0% { box-shadow: 0 0 10px rgba(56, 189, 248, 0.5); }
+            50% { box-shadow: 0 0 25px rgba(56, 189, 248, 0.9); }
+            100% { box-shadow: 0 0 10px rgba(56, 189, 248, 0.5); }
+        }
+        .safe-zone-active {
+            animation: pulse-glow 2s infinite;
+            background: rgba(34, 197, 94, 0.2) !important;
+            border-color: rgba(34, 197, 94, 0.8) !important;
+        }
+
+        @keyframes pop {
+            0% { transform: scale(0.9); opacity: 0; }
+            50% { transform: scale(1.05); opacity: 1; }
+            100% { transform: scale(1); opacity: 1; }
+        }
+        .animate-pop {
+            animation: pop 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+        }
+
+        /* Option Cards */
+        .option-card {
+            transition: all 0.3s ease;
+            transform-origin: center;
+        }
+        .option-card.selected {
+            background: linear-gradient(135deg, #3b82f6, #8b5cf6);
+            transform: scale(1.05) translateY(-5px);
+            box-shadow: 0 10px 25px rgba(139, 92, 246, 0.5);
+            border-color: white;
+        }
+        .option-card.correct {
+            background: linear-gradient(135deg, #22c55e, #10b981);
+            animation: pop 0.5s ease;
+        }
+        .option-card.wrong {
+            background: linear-gradient(135deg, #ef4444, #f43f5e);
+            opacity: 0.7;
+        }
+
+        /* Progress Bar */
+        .progress-bar-fill {
+            transition: width 1s linear;
+        }
+        
+        /* Hold Progress Ring for Hand Gesture */
+        #gesture_progress {
+            position: absolute;
+            width: 60px;
+            height: 60px;
+            border-radius: 50%;
+            border: 4px solid transparent;
+            border-top-color: #facc15;
+            z-index: 50;
+            display: none;
+            transition: transform 0.1s;
+        }
+        
+        .loading-ring {
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin { 100% { transform: rotate(360deg); } }
+
+        /* Custom Scrollbar for results */
+        ::-webkit-scrollbar { width: 8px; }
+        ::-webkit-scrollbar-track { background: rgba(0,0,0,0.1); rounded-lg; }
+        ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.3); border-radius: 4px; }
+    </style>
+</head>
+<body>
+
+    <!-- Camera feeds -->
+    <video id="input_video"></video>
+    <canvas id="output_canvas"></canvas>
+    <div id="gesture_progress" class="loading-ring"></div>
+
+    <div id="ui_layer" class="flex flex-col justify-between p-4 md:p-8">
+        
+        <!-- TOP HUD (Hidden initially) -->
+        <div id="hud_top" class="hidden flex justify-between items-start w-full pointer-events-auto">
+            <!-- Left: Player Stats -->
+            <div class="glass rounded-2xl p-3 md:p-4 flex gap-4 items-center">
+                <div class="text-center">
+                    <div class="text-xs text-sky-200 uppercase tracking-wider">Level</div>
+                    <div id="hud_level" class="text-2xl font-bold text-white">1</div>
+                </div>
+                <div class="h-10 w-px bg-white/20"></div>
+                <div>
+                    <div class="flex items-center gap-2 mb-1">
+                        <i class="fas fa-star text-yellow-400"></i>
+                        <span id="hud_score" class="font-bold text-lg">0</span> XP
+                    </div>
+                    <!-- Level Progress -->
+                    <div class="w-24 md:w-32 h-2 bg-gray-700 rounded-full overflow-hidden">
+                        <div id="hud_xp_bar" class="h-full bg-gradient-to-r from-yellow-400 to-orange-500 w-0 transition-all duration-300"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Center: Timer & Subject -->
+            <div class="flex flex-col items-center">
+                <div class="glass px-6 py-2 rounded-full mb-2 border-b-4 border-white/20">
+                    <h2 id="hud_subject" class="text-sm md:text-md font-bold text-sky-100 text-center uppercase tracking-wide"></h2>
+                </div>
+                <div class="glass-dark rounded-full px-6 py-3 flex items-center gap-3">
+                    <i class="fas fa-clock text-sky-400 text-xl animate-pulse"></i>
+                    <span id="hud_timer" class="text-3xl font-black font-mono text-white tracking-widest">60</span>
+                </div>
+                <button id="btn_pause" onclick="pauseGame()" class="mt-3 glass px-4 py-1 rounded-full text-xs hover:bg-white/20 transition pointer-events-auto">
+                    <i class="fas fa-pause mr-1"></i> ปรึกษาเพื่อน (20s)
+                </button>
+            </div>
+
+            <!-- Right: Combo & Coins -->
+            <div class="glass rounded-2xl p-3 md:p-4 flex gap-4 items-center text-right">
+                <div>
+                    <div class="flex items-center gap-2 justify-end mb-1 text-orange-300">
+                        <span class="font-bold text-lg" id="hud_combo">x1</span>
+                        <i class="fas fa-fire"></i>
+                    </div>
+                    <div class="flex items-center gap-2 justify-end text-yellow-300">
+                        <span class="font-bold" id="hud_coins">0</span>
+                        <i class="fas fa-coins"></i>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- CENTER AREA: Questions, Start Screen, Result Screen -->
+        <div class="flex-1 flex items-center justify-center relative pointer-events-none mt-16 md:mt-0">
+            
+            <!-- START SCREEN -->
+            <div id="screen_start" class="glass-dark p-8 md:p-12 rounded-3xl text-center max-w-2xl animate-pop pointer-events-auto">
+                <div class="inline-block p-4 rounded-full bg-gradient-to-br from-blue-500 to-purple-600 mb-6 animate-float">
+                    <i class="fas fa-microscope text-5xl text-white"></i>
+                </div>
+                <h1 id="title_game" class="text-4xl md:text-5xl font-black mb-2 text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-purple-400"></h1>
+                <h3 id="title_subject" class="text-xl text-gray-300 mb-6"></h3>
+                <p class="text-gray-200 mb-8 text-sm md:text-base leading-relaxed">
+                    ระบบจะใช้กล้องเพื่อจับการเคลื่อนไหวมือของคุณ<br>
+                    <span class="text-yellow-400 font-bold"><i class="fas fa-hand-fist mr-2"></i>ชูกำปั้นค้างไว้ 2 วินาที เพื่อเข้าสู่การเลือกชุดข้อสอบ</span>
+                </p>
+                <div class="flex justify-center gap-4">
+                    <div class="bg-black/40 p-4 rounded-xl border border-white/10 w-1/3">
+                        <i class="fas fa-hand-pointer text-2xl text-sky-400 mb-2"></i>
+                        <p class="text-xs">ชูนิ้วเพื่อเลือก/ตอบ</p>
+                    </div>
+                    <div class="bg-black/40 p-4 rounded-xl border border-white/10 w-1/3">
+                        <i class="fas fa-shield-halved text-2xl text-green-400 mb-2"></i>
+                        <p class="text-xs">พักมือใน Safe Zone</p>
+                    </div>
+                    <div class="bg-black/40 p-4 rounded-xl border border-white/10 w-1/3">
+                        <i class="fas fa-hand-fist text-2xl text-yellow-400 mb-2"></i>
+                        <p class="text-xs">ชูกำปั้นเพื่อยืนยัน</p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- SET SELECTION SCREEN (NEW) -->
+            <div id="screen_set_select" class="hidden glass-dark p-8 rounded-3xl text-center max-w-4xl w-full animate-pop pointer-events-auto">
+                <h2 class="text-3xl font-bold mb-6 text-white">เลือกชุดคำถาม</h2>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <!-- Set 1 -->
+                    <button onclick="selectQuestionSet(0)" id="set_btn_1" class="option-card glass p-6 rounded-2xl hover:bg-white/10 transition group text-left flex items-center gap-4">
+                         <div class="w-12 h-12 rounded-full bg-blue-500/50 flex items-center justify-center text-xl font-bold border-2 border-white/20 shrink-0">
+                            1 <i class="fas fa-hand-pointer text-xs ml-1 opacity-50"></i>
+                        </div>
+                        <div>
+                            <h3 class="text-xl font-bold text-white mb-1">ชุดที่ 1</h3>
+                            <p class="text-sm text-gray-300">น้ำและฮีทสโตรก</p>
+                        </div>
+                    </button>
+                    <!-- Set 2 -->
+                    <button onclick="selectQuestionSet(1)" id="set_btn_2" class="option-card glass p-6 rounded-2xl hover:bg-white/10 transition group text-left flex items-center gap-4">
+                         <div class="w-12 h-12 rounded-full bg-green-500/50 flex items-center justify-center text-xl font-bold border-2 border-white/20 shrink-0">
+                            2 <i class="fas fa-hand-pointer text-xs ml-1 opacity-50"></i>
+                        </div>
+                        <div>
+                            <h3 class="text-xl font-bold text-white mb-1">ชุดที่ 2</h3>
+                            <p class="text-sm text-gray-300">โครงสร้างและการทำงานของไต</p>
+                        </div>
+                    </button>
+                    <!-- Set 3 -->
+                    <button onclick="selectQuestionSet(2)" id="set_btn_3" class="option-card glass p-6 rounded-2xl hover:bg-white/10 transition group text-left flex items-center gap-4">
+                         <div class="w-12 h-12 rounded-full bg-yellow-500/50 flex items-center justify-center text-xl font-bold border-2 border-white/20 shrink-0">
+                            3 <i class="fas fa-hand-pointer text-xs ml-1 opacity-50"></i>
+                        </div>
+                        <div>
+                            <h3 class="text-xl font-bold text-white mb-1">ชุดที่ 3</h3>
+                            <p class="text-sm text-gray-300">การดูดกลับและการหลั่ง</p>
+                        </div>
+                    </button>
+                    <!-- Set 4 -->
+                    <button onclick="selectQuestionSet(3)" id="set_btn_4" class="option-card glass p-6 rounded-2xl hover:bg-white/10 transition group text-left flex items-center gap-4">
+                         <div class="w-12 h-12 rounded-full bg-purple-500/50 flex items-center justify-center text-xl font-bold border-2 border-white/20 shrink-0">
+                            4 <i class="fas fa-hand-pointer text-xs ml-1 opacity-50"></i>
+                        </div>
+                        <div>
+                            <h3 class="text-xl font-bold text-white mb-1">ชุดที่ 4</h3>
+                            <p class="text-sm text-gray-300">ประยุกต์และการตรวจสาร</p>
+                        </div>
+                    </button>
+                </div>
+            </div>
+
+            <!-- DIFFICULTY SELECT SCREEN -->
+            <div id="screen_difficulty" class="hidden glass-dark p-8 rounded-3xl text-center max-w-3xl w-full animate-pop pointer-events-auto">
+                <h2 class="text-3xl font-bold mb-6 text-white">เลือกระดับความยาก</h2>
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+                    <!-- Easy -->
+                    <button onclick="selectDifficulty('easy')" id="diff_btn_1" class="option-card relative glass p-6 rounded-2xl hover:bg-white/10 transition group border-b-4 border-green-500">
+                        <div class="absolute top-3 right-3 bg-black/40 px-3 py-1 rounded-full text-xs flex items-center gap-2 border border-white/10 text-white font-bold">
+                            1 <i class="fas fa-hand-pointer text-sky-400"></i>
+                        </div>
+                        <i class="fas fa-seedling text-4xl text-green-400 mb-4 group-hover:scale-110 transition"></i>
+                        <h3 class="text-xl font-bold text-white mb-2">ง่าย (Easy)</h3>
+                        <ul class="text-sm text-gray-300 text-left list-disc list-inside">
+                            <li>2 ตัวเลือก</li>
+                            <li>60 วินาที/ข้อ</li>
+                            <li>มีคำใบ้</li>
+                        </ul>
+                    </button>
+                    <!-- Medium -->
+                    <button onclick="selectDifficulty('medium')" id="diff_btn_2" class="option-card relative glass p-6 rounded-2xl hover:bg-white/10 transition group border-b-4 border-yellow-500">
+                        <div class="absolute top-3 right-3 bg-black/40 px-3 py-1 rounded-full text-xs flex items-center gap-2 border border-white/10 text-white font-bold">
+                            2 <i class="fas fa-hand-pointer text-sky-400"></i>
+                        </div>
+                        <i class="fas fa-tree text-4xl text-yellow-400 mb-4 group-hover:scale-110 transition"></i>
+                        <h3 class="text-xl font-bold text-white mb-2">ปานกลาง (Medium)</h3>
+                        <ul class="text-sm text-gray-300 text-left list-disc list-inside">
+                            <li>3 ตัวเลือก</li>
+                            <li>45 วินาที/ข้อ</li>
+                            <li>คำใบ้จำกัด</li>
+                        </ul>
+                    </button>
+                    <!-- Hard -->
+                    <button onclick="selectDifficulty('hard')" id="diff_btn_3" class="option-card relative glass p-6 rounded-2xl hover:bg-white/10 transition group border-b-4 border-red-500">
+                        <div class="absolute top-3 right-3 bg-black/40 px-3 py-1 rounded-full text-xs flex items-center gap-2 border border-white/10 text-white font-bold">
+                            3 <i class="fas fa-hand-pointer text-sky-400"></i>
+                        </div>
+                        <i class="fas fa-fire-flame-curved text-4xl text-red-400 mb-4 group-hover:scale-110 transition"></i>
+                        <h3 class="text-xl font-bold text-white mb-2">ยาก (Hard)</h3>
+                        <ul class="text-sm text-gray-300 text-left list-disc list-inside">
+                            <li>4 ตัวเลือก</li>
+                            <li>30 วินาที/ข้อ</li>
+                            <li>คะแนนโบนัส x2</li>
+                        </ul>
+                    </button>
+                </div>
+            </div>
+
+            <!-- QUESTION PLAY SCREEN -->
+            <div id="screen_play" class="hidden w-full max-w-5xl flex-col items-center pointer-events-auto">
+                <!-- Question Card -->
+                <div class="glass w-full p-6 md:p-8 rounded-3xl mb-6 border-l-8 border-sky-500 shadow-2xl relative overflow-hidden">
+                    <div class="absolute top-0 right-0 bg-sky-500 text-white px-4 py-1 rounded-bl-xl font-bold">
+                        ข้อ <span id="q_current">1</span>/<span id="q_total">10</span>
+                    </div>
+                    <h3 id="question_text" class="text-2xl md:text-3xl font-semibold leading-tight text-white mt-2">
+                        คำถามจะปรากฏที่นี่?
+                    </h3>
+                    <div id="hint_container" class="hidden mt-4 text-yellow-300 text-sm bg-black/30 p-3 rounded-lg inline-block">
+                        <i class="fas fa-lightbulb mr-2"></i><span id="hint_text"></span>
+                    </div>
+                </div>
+
+                <!-- Options Grid -->
+                <div id="options_container" class="grid grid-cols-2 gap-4 md:gap-6 w-full">
+                    <!-- Injected via JS -->
+                </div>
+            </div>
+
+            <!-- PAUSE SCREEN -->
+            <div id="screen_pause" class="hidden glass-dark p-10 rounded-3xl text-center border-2 border-yellow-400 animate-pop pointer-events-auto">
+                <i class="fas fa-users text-6xl text-yellow-400 mb-4 animate-bounce"></i>
+                <h2 class="text-3xl font-bold text-white mb-2">เวลาปรึกษาเพื่อน!</h2>
+                <div class="text-5xl font-mono font-black text-sky-400 my-6" id="pause_timer">20</div>
+                <p class="text-gray-300 mb-6">คุณสามารถหยุดเกมเพื่อปรึกษาเพื่อนในกลุ่มได้</p>
+                <button onclick="resumeGame()" class="bg-gradient-to-r from-sky-500 to-blue-600 px-8 py-3 rounded-full font-bold hover:scale-105 transition shadow-lg">
+                    กลับสู่เกม (ชูกำปั้น)
+                </button>
+            </div>
+
+            <!-- RESULT SCREEN -->
+            <div id="screen_result" class="hidden pointer-events-auto w-full max-w-4xl">
+                <div id="result-card" class="glass-dark p-8 md:p-12 rounded-3xl relative overflow-hidden">
+                    <!-- Background decoration -->
+                    <div class="absolute -top-20 -right-20 w-64 h-64 bg-purple-500 rounded-full mix-blend-multiply filter blur-3xl opacity-20"></div>
+                    <div class="absolute -bottom-20 -left-20 w-64 h-64 bg-cyan-500 rounded-full mix-blend-multiply filter blur-3xl opacity-20"></div>
+                    
+                    <div class="text-center relative z-10">
+                        <h2 class="text-4xl md:text-5xl font-black mb-2 text-transparent bg-clip-text bg-gradient-to-r from-yellow-400 to-orange-500">
+                            สรุปผลการแข่งขัน!
+                        </h2>
+                        <h3 class="text-xl text-sky-200 mb-8" id="result_rank_title">นักชีววิทยาระดับฝึกหัด</h3>
+                        
+                        <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
+                            <div class="glass p-4 rounded-2xl text-center">
+                                <i class="fas fa-star text-3xl text-yellow-400 mb-2"></i>
+                                <div class="text-sm text-gray-300">คะแนนรวม (XP)</div>
+                                <div class="text-2xl font-bold" id="res_score">0</div>
+                            </div>
+                            <div class="glass p-4 rounded-2xl text-center">
+                                <i class="fas fa-bullseye text-3xl text-green-400 mb-2"></i>
+                                <div class="text-sm text-gray-300">ความแม่นยำ</div>
+                                <div class="text-2xl font-bold" id="res_acc">0%</div>
+                            </div>
+                            <div class="glass p-4 rounded-2xl text-center">
+                                <i class="fas fa-stopwatch text-3xl text-sky-400 mb-2"></i>
+                                <div class="text-sm text-gray-300">เวลาที่ใช้</div>
+                                <div class="text-2xl font-bold" id="res_time">0s</div>
+                            </div>
+                            <div class="glass p-4 rounded-2xl text-center">
+                                <i class="fas fa-coins text-3xl text-orange-400 mb-2"></i>
+                                <div class="text-sm text-gray-300">เหรียญที่ได้</div>
+                                <div class="text-2xl font-bold" id="res_coins">0</div>
+                            </div>
+                        </div>
+
+                        <!-- Badges -->
+                        <div class="mb-8">
+                            <h4 class="text-lg text-gray-300 mb-4">เหรียญตราความสำเร็จ</h4>
+                            <div class="flex justify-center gap-4" id="res_badges">
+                                <!-- Injected via JS -->
+                            </div>
+                        </div>
+
+                        <div class="flex justify-center gap-4">
+                            <button onclick="location.reload()" class="bg-white/10 hover:bg-white/20 border border-white/30 px-6 py-3 rounded-full font-bold transition">
+                                <i class="fas fa-rotate-right mr-2"></i>เล่นอีกครั้ง
+                            </button>
+                            <button onclick="downloadResult()" class="bg-gradient-to-r from-green-500 to-emerald-600 px-6 py-3 rounded-full font-bold hover:scale-105 transition shadow-[0_0_15px_rgba(16,185,129,0.5)]">
+                                <i class="fas fa-download mr-2"></i>บันทึกผลงาน (รูปภาพ)
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+        </div>
+
+        <!-- BOTTOM AREA: Safe Zone -->
+        <div class="w-full flex justify-center pb-4 md:pb-8 pointer-events-none">
+            <div id="safe_zone_ui" class="glass px-8 py-4 rounded-t-3xl border-t-4 border-white/20 text-center transition-all duration-300 opacity-80 w-64">
+                <i class="fas fa-shield-halved text-2xl mb-2 text-green-400"></i>
+                <p class="font-bold tracking-wide text-sm">SAFE ZONE</p>
+                <p class="text-xs text-gray-300 mt-1">พักมือบริเวณนี้เพื่อหยุดเลือก</p>
+            </div>
+        </div>
+
+    </div>
+
+    <script>
+        /**
+         * ศูนย์รวมการตั้งค่าทั้งหมด (Config Point)
+         * สามารถแก้ไขชื่อวิชา ระดับชั้น และเนื้อหาคำถามได้ที่นี่ที่เดียว
+         */
+        const GAME_CONFIG = {
+            subject: "ชีววิทยา",
+            level: "ระดับชั้น ม.4",
+            topic: "2.1 การรักษาดุลยภาพของน้ำและสารในร่างกาย",
+            title: "ศึกชิงแชมป์กรองของเสีย",
+            
+            // ตั้งค่าความยาก
+            difficultySettings: {
+                easy: { choices: 2, time: 60, hints: true, multiplier: 1 },
+                medium: { choices: 3, time: 45, hints: true, maxHints: 3, multiplier: 1.5 },
+                hard: { choices: 4, time: 30, hints: false, multiplier: 2 }
+            },
+
+            // คลังข้อสอบ 4 ชุด ชุดละ 10 ข้อ (ตัวอย่างเนื้อหาจากการรักษาดุลยภาพและไต)
+            questionBanks: [
+                // Set 1: น้ำและฮีทสโตรก
+                [
+                    { q: "ร่างกายมนุษย์มีน้ำเป็นองค์ประกอบประมาณร้อยละเท่าใด?", options: ["65-70%", "40-50%", "80-90%", "20-30%"], a: 0, hint: "มากกว่าครึ่งหนึ่งของร่างกาย" },
+                    { q: "อาการใด ไม่ใช่ อาการของโรคลมแดด (Heat Stroke)?", options: ["เหงื่อออกมากผิดปกติ", "อุณหภูมิร่างกายสูงกว่า 40°C", "ไม่มีเหงื่อ", "หายใจเร็วและตื้น"], a: 0, hint: "ร่างกายไม่สามารถระบายความร้อนได้" },
+                    { q: "หน้าที่หลักของน้ำในร่างกายคือข้อใด?", options: ["เป็นตัวกลางในปฏิกิริยาเคมี", "สร้างกล้ามเนื้อ", "ให้พลังงาน", "สร้างกระดูก"], a: 0, hint: "เกี่ยวข้องกับกระบวนการทางเคมี" },
+                    { q: "ปริมาณน้ำที่ร่างกายควรได้รับในแต่ละวันโดยเฉลี่ยคือเท่าใด?", options: ["2,500 มิลลิลิตร", "1,000 มิลลิลิตร", "3,500 มิลลิลิตร", "500 มิลลิลิตร"], a: 0, hint: "เท่ากับปริมาณที่สูญเสียไป" },
+                    { q: "ร่างกายสูญเสียน้ำทางใดมากที่สุด?", options: ["ปัสสาวะ", "เหงื่อ", "การหายใจ", "อุจจาระ"], a: 0, hint: "ผ่านระบบขับถ่ายหลัก" },
+                    { q: "คำว่า Homeostasis หมายถึงอะไร?", options: ["การรักษาดุลยภาพ", "การย่อยอาหาร", "การสืบพันธุ์", "การเจริญเติบโต"], a: 0, hint: "การรักษาสมดุล" },
+                    { q: "เมื่ออยู่กลางแดด ร่างกายจะปรับตัวอย่างไร?", options: ["ขับเหงื่อมากขึ้น", "ปัสสาวะบ่อยขึ้น", "ลดอัตราการหายใจ", "หยุดการเผาผลาญ"], a: 0, hint: "เพื่อระบายความร้อน" },
+                    { q: "กระบวนการ Metabolism ได้น้ำเข้าสู่ร่างกายประมาณเท่าใดต่อวัน?", options: ["200 มิลลิลิตร", "700 มิลลิลิตร", "1,500 มิลลิลิตร", "50 มิลลิลิตร"], a: 0, hint: "เป็นส่วนที่น้อยที่สุดที่ได้รับ" },
+                    { q: "ถ้าร่างกายขาดน้ำจะเกิดผลกระทบต่อระบบใดโดยตรง?", options: ["ระบบหมุนเวียนเลือด", "ระบบสืบพันธุ์", "ระบบโครงกระดูก", "ระบบกล้ามเนื้อ"], a: 0, hint: "เลือดมีความหนืด" },
+                    { q: "บุคคลกลุ่มใดมีความเสี่ยงต่อ Heat Stroke มากที่สุด?", options: ["ผู้สูงวัยและเด็กเล็ก", "วัยรุ่น", "นักกีฬาอาชีพ", "วัยทำงานในร่ม"], a: 0, hint: "ผู้ที่มีการปรับตัวของร่างกายช้า" }
+                ],
+                // Set 2: โครงสร้างและการทำงานของไต
+                [
+                    { q: "อวัยวะใดมีบทบาทสำคัญที่สุดในการรักษาดุลยภาพของน้ำและกำจัดของเสีย?", options: ["ไต", "ตับ", "ปอด", "ผิวหนัง"], a: 0, hint: "รูปร่างคล้ายเมล็ดถั่ว" },
+                    { q: "ของเสียที่มีไนโตรเจนเป็นองค์ประกอบ เกิดจากการสลายสารอาหารประเภทใด?", options: ["โปรตีน", "คาร์โบไฮเดรต", "ไขมัน", "วิตามิน"], a: 0, hint: "พบมากในเนื้อสัตว์" },
+                    { q: "ข้อใด ไม่ใช่ ของเสียที่มีไนโตรเจนเป็นองค์ประกอบ?", options: ["กลูโคส", "ยูเรีย", "กรดยูริก", "แอมโมเนีย"], a: 0, hint: "เป็นสารอาหารที่ให้พลังงาน" },
+                    { q: "ระบบขับถ่ายของมนุษย์ ประกอบด้วยอวัยวะใดบ้างเรียงตามลำดับ?", options: ["ไต -> ท่อไต -> กระเพาะปัสสาวะ -> ท่อปัสสาวะ", "ไต -> กระเพาะปัสสาวะ -> ท่อไต -> ท่อปัสสาวะ", "ท่อไต -> ไต -> กระเพาะปัสสาวะ", "ไต -> ลำไส้ -> ท่อปัสสาวะ"], a: 0, hint: "เริ่มจากตัวกรอง ไปสู่ท่อลำเลียง สู่ที่เก็บ และปล่อยออก" },
+                    { q: "การกำจัดของเสียโดยไต มีกี่ขั้นตอน?", options: ["3 ขั้นตอน", "2 ขั้นตอน", "4 ขั้นตอน", "5 ขั้นตอน"], a: 0, hint: "กรอง ดูดกลับ หลั่ง" },
+                    { q: "หน่วยไต (Nephron) ในไตแต่ละข้างมีประมาณเท่าใด?", options: ["1 ล้านหน่วย", "1 แสนหน่วย", "5 ล้านหน่วย", "1 หมื่นหน่วย"], a: 0, hint: "หลักล้าน" },
+                    { q: "โครงสร้างใดทำหน้าที่กรองสารออกจากเลือด?", options: ["โกลเมอรูลัส", "ท่อหน่วยไต", "ท่อรวม", "กรวยไต"], a: 0, hint: "กลุ่มหลอดเลือดฝอย" },
+                    { q: "โบว์แมนส์แคปซูล (Bowman's capsule) มีลักษณะคล้ายอะไร?", options: ["ถ้วย", "ท่อยาว", "เมล็ดถั่ว", "เส้นด้าย"], a: 0, hint: "รองรับของเหลวที่กรองได้" },
+                    { q: "สารใด จะไม่ ผ่านการกรองที่โกลเมอรูลัสเข้าสู่โบว์แมนส์แคปซูล?", options: ["โปรตีนขนาดใหญ่", "น้ำ", "ยูเรีย", "กลูโคส"], a: 0, hint: "สารที่มีขนาดใหญ่เกินไป" },
+                    { q: "หลอดเลือดใดนำเลือดเข้าสู่ไต?", options: ["รีนัลอาร์เทอรี", "รีนัลเวน", "พัลโมนารีอาร์เทอรี", "เอออร์ตา"], a: 0, hint: "Renal หมายถึงไต, Artery นำเลือดเข้า" }
+                ],
+                // Set 3: การดูดกลับและการหลั่ง
+                [
+                    { q: "บริเวณใดของหน่วยไตที่มีการดูดกลับสารที่มีประโยชน์มากที่สุด?", options: ["ท่อหน่วยไต", "โกลเมอรูลัส", "โบว์แมนส์แคปซูล", "กรวยไต"], a: 0, hint: "ส่วนที่เป็นท่อยาวขดไปมา" },
+                    { q: "สารใดจะถูกดูดกลับ 'ทั้งหมด' ในคนปกติ?", options: ["กลูโคสและกรดแอมิโน", "น้ำ", "ยูเรีย", "โซเดียมไอออน"], a: 0, hint: "สารอาหารสำคัญที่ร่างกายห้ามเสีย" },
+                    { q: "ท่อรวม (Collecting duct) นำปัสสาวะไปเปิดออกที่ใด?", options: ["กรวยไต", "ท่อไต", "กระเพาะปัสสาวะ", "หลอดเลือดฝอย"], a: 0, hint: "ส่วนตรงกลางของไตคล้ายอ่างรับน้ำ" },
+                    { q: "การหลั่ง (Secretion) เกิดขึ้นที่บริเวณใด?", options: ["ท่อหน่วยไต", "โกลเมอรูลัส", "โบว์แมนส์แคปซูล", "กระเพาะปัสสาวะ"], a: 0, hint: "เซลล์ขับสารจากเลือดลงสู่ท่อ" },
+                    { q: "ในแต่ละวัน ไตต้องกรองสารต่างๆ ในเลือดมากถึงวันละประมาณเท่าใด?", options: ["180 ลิตร", "50 ลิตร", "100 ลิตร", "250 ลิตร"], a: 0, hint: "มากกว่าน้ำหนักตัวหลายเท่า" },
+                    { q: "ถ้าการดูดกลับที่ท่อหน่วยไตผิดปกติ จะตรวจพบสารใดในปัสสาวะ?", options: ["กลูโคส", "ยูเรีย", "น้ำ", "แอมโมเนีย"], a: 0, hint: "โรคเบาหวาน" },
+                    { q: "เซลล์เม็ดเลือดและเกล็ดเลือด จะพบในปัสสาวะหรือไม่ (ในคนปกติ)?", options: ["ไม่พบ เพราะกรองไม่ผ่าน", "พบ เพราะถูกดูดกลับไม่หมด", "พบเฉพาะตอนตื่นนอน", "ไม่พบ เพราะถูกย่อยทิ้ง"], a: 0, hint: "ขนาดใหญ่เกินกว่าจะผ่านผนังกรอง" },
+                    { q: "กรดนิวคลิอิก เมื่อสลายตัวจะได้ของเสียประเภทใด?", options: ["สารประกอบไนโตรเจน", "คาร์บอนไดออกไซด์", "กรดไขมัน", "น้ำตาลโมเลกุลเดี่ยว"], a: 0, hint: "มี N เป็นองค์ประกอบ" },
+                    { q: "หน้าที่ของกระเพาะปัสสาวะคืออะไร?", options: ["สะสมปัสสาวะ", "กรองปัสสาวะ", "ดูดกลับน้ำ", "สร้างยูเรีย"], a: 0, hint: "เป็นถังพัก" },
+                    { q: "ผู้ป่วยโรคไตที่ไม่สามารถรักษาดุลยภาพได้ จะมีสาเหตุหลักจากอะไร?", options: ["ของเสียสะสมในเลือด", "ร่างกายขาดน้ำรุนแรง", "ความดันเลือดต่ำเกินไป", "เม็ดเลือดแดงแตก"], a: 0, hint: "ระบบกรองพัง" }
+                ],
+                // Set 4: ประยุกต์และการตรวจสาร
+                [
+                    { q: "สารเสพติด เช่น ยาบ้า ตรวจพบในปัสสาวะได้อย่างไร?", options: ["ผ่านไตแต่ไม่ถูกดูดกลับ", "ถูกสร้างขึ้นใหม่ที่ไต", "ผสมกับยูเรียในกระเพาะปัสสาวะ", "หลั่งออกมาจากผนังกระเพาะปัสสาวะ"], a: 0, hint: "ร่างกายพยายามขับทิ้ง" },
+                    { q: "การตรวจคัดกรองเบื้องต้น (Screening test) สำหรับผู้เสพสารเสพติด นิยมใช้ตัวอย่างใด?", options: ["ปัสสาวะ", "เลือด", "น้ำลาย", "เส้นผม"], a: 0, hint: "เก็บตัวอย่างง่ายและมีความเข้มข้นสารสูง" },
+                    { q: "ฮอร์โมน hCG ตรวจพบในปัสสาวะ ใช้เพื่อทดสอบอะไร?", options: ["การตั้งครรภ์", "โรคเบาหวาน", "การติดเชื้อในไต", "สารเสพติด"], a: 0, hint: "ชุดตรวจครรภ์" },
+                    { q: "การดื่มน้ำมากเกินไปในเวลาสั้นๆ ร่างกายรักษาสมดุลอย่างไร?", options: ["ขับปัสสาวะมากขึ้น", "เก็บสะสมน้ำในตับ", "ขับเหงื่อมากขึ้น", "ลดการดูดซึมที่ลำไส้"], a: 0, hint: "กำจัดส่วนเกินออกทางไต" },
+                    { q: "เมื่ออากาศเย็น ร่างกายจะตอบสนองอย่างไรต่อปริมาณน้ำ?", options: ["ขับปัสสาวะบ่อยขึ้น", "ขับเหงื่อมากขึ้น", "หายใจเร็วขึ้น", "ดื่มน้ำมากขึ้น"], a: 0, hint: "ลดการเสียน้ำทางเหงื่อ จึงไปออกทางอื่นแทน" },
+                    { q: "ทำไมสารกัญชาจึงสามารถตรวจพบด้วยชุดตรวจสำเร็จรูปได้?", options: ["มีเทคโนโลยีตรวจจับสารที่ปะปนในปัสสาวะ", "กัญชาเปลี่ยนสีปัสสาวะ", "กัญชาทำให้ปัสสาวะเป็นกรด", "กัญชามีกลิ่นเฉพาะตัวชัดเจน"], a: 0, hint: "ใช้หลักการทางเคมี" },
+                    { q: "หากร่างกายอาเจียนหรือท้องเสียรุนแรง กลไกแรกที่ร่างกายจะตอบสนองคือ?", options: ["รู้สึกกระหายน้ำ", "ปัสสาวะบ่อย", "เหงื่อออกมาก", "อุณหภูมิร่างกายลดลง"], a: 0, hint: "สมองสั่งการให้เติมน้ำ" },
+                    { q: "ระบบใดที่ทำงานร่วมกับระบบขับถ่ายเพื่อรักษาสมดุลน้ำ?", options: ["ระบบประสาทและหมุนเวียนเลือด", "ระบบสืบพันธุ์", "ระบบกระดูก", "ระบบย่อยอาหาร"], a: 0, hint: "ควบคุมความดันและการสั่งการ" },
+                    { q: "คำว่า 'ความเข้มข้นสูง' ของสารเสพติดในปัสสาวะ เกิดจากกระบวนการใดในไต?", options: ["น้ำถูกดูดกลับ แต่สารเสพติดไม่ถูกดูดกลับ", "การกรองที่รวดเร็ว", "การสร้างสารเสพติดเพิ่ม", "การบีบตัวของกระเพาะปัสสาวะ"], a: 0, hint: "ปริมาตรน้ำลดลง สัดส่วนสารจึงเพิ่ม" },
+                    { q: "การทำงานบกพร่องของไต (โรคไต) จะนำไปสู่ภาวะใด?", options: ["เสียชีวิตจากของเสียสะสม", "ร่างกายมีน้ำตาลสูง", "หัวใจเต้นช้าลง", "กระดูกพรุน"], a: 0, hint: "เป็นพิษต่อร่างกาย" }
+                ]
+            ]
+        };
+
+        let state = {
+            screen: 'start', // start, set_select, difficulty, play, pause, result
+            selectedSetIndex: 0,
+            difficulty: null,
+            questions: [],
+            currentQIndex: 0,
+            
+            // Gamification
+            score: 0,
+            coins: 0,
+            combo: 0,
+            maxCombo: 0,
+            correctCount: 0,
+            wrongCount: 0,
+            totalTimeUsed: 0,
+            hintsUsed: 0,
+            
+            // Timing
+            timeLeft: 0,
+            timerInterval: null,
+            startTime: null,
+            
+            // Hand Tracking specific
+            isSafeZoneActive: false,
+            gestureHoldTimer: 0,
+            lastGesture: -1,
+            isProcessingAnswer: false, // prevent double clicks
+            pauseTimeLeft: 20,
+            pauseInterval: null
+        };
+
+        // DOM Elements setup
+        document.getElementById('title_game').innerText = GAME_CONFIG.title;
+        document.getElementById('title_subject').innerText = `${GAME_CONFIG.subject} | ${GAME_CONFIG.level}`;
+        document.getElementById('hud_subject').innerText = GAME_CONFIG.topic;
+
+        // Audio Setup (Tone.js)
+        let synths = {};
+        function initAudio() {
+            synths.pop = new Tone.Synth().toDestination();
+            synths.correct = new Tone.PolySynth(Tone.Synth).toDestination();
+            synths.wrong = new Tone.MembraneSynth().toDestination();
+            synths.win = new Tone.PolySynth(Tone.Synth).toDestination();
+            Tone.start();
+        }
+
+        function playSound(type) {
+            if(!synths.pop) return;
+            const now = Tone.now();
+            switch(type) {
+                case 'pop': synths.pop.triggerAttackRelease("C5", "32n"); break;
+                case 'correct': 
+                    synths.correct.triggerAttackRelease(["C5", "E5", "G5"], "8n"); 
+                    break;
+                case 'wrong': 
+                    synths.wrong.triggerAttackRelease("C2", "8n"); 
+                    break;
+                case 'win':
+                    synths.win.triggerAttackRelease(["C4", "E4", "G4", "C5"], "2n", now);
+                    synths.win.triggerAttackRelease(["F4", "A4", "C5", "F5"], "2n", now + 0.5);
+                    break;
+            }
+        }
+
+        function selectQuestionSet(index) {
+            initAudio(); 
+            playSound('pop');
+            state.selectedSetIndex = index;
+            
+            // Visual feedback
+            const btnId = `set_btn_${index + 1}`;
+            const card = document.getElementById(btnId);
+            if(card) {
+                card.classList.add('selected');
+                setTimeout(() => {
+                    switchScreen('difficulty');
+                    card.classList.remove('selected');
+                }, 400);
+            } else {
+                switchScreen('difficulty');
+            }
+        }
+        
+        function selectDifficulty(diff) {
+            initAudio(); // Initialize audio on first user interaction
+            playSound('pop');
+            state.difficulty = GAME_CONFIG.difficultySettings[diff];
+            state.difficulty.name = diff;
+            
+            // Highlight selected difficulty if triggered by hand gesture
+            let diffIndex = diff === 'easy' ? 1 : (diff === 'medium' ? 2 : 3);
+            const card = document.getElementById(`diff_btn_${diffIndex}`);
+            if (card) {
+                card.classList.add('selected');
+                setTimeout(() => card.classList.remove('selected'), 500);
+            }
+            
+            // Pick the selected set of questions and shuffle them
+            let rawQuestions = JSON.parse(JSON.stringify(GAME_CONFIG.questionBanks[state.selectedSetIndex]));
+            
+            // Shuffle
+            state.questions = rawQuestions.sort(() => Math.random() - 0.5);
+            
+            // Reset Stats
+            state.score = 0; state.coins = 0; state.combo = 0; state.maxCombo = 0;
+            state.correctCount = 0; state.wrongCount = 0; state.totalTimeUsed = 0;
+            state.currentQIndex = 0;
+            
+            updateHUD();
+            
+            switchScreen('play');
+            loadQuestion();
+        }
+
+        function loadQuestion() {
+            if (state.currentQIndex >= state.questions.length) {
+                endGame();
+                return;
+            }
+
+            state.isProcessingAnswer = false;
+            let qData = state.questions[state.currentQIndex];
+            
+            document.getElementById('q_current').innerText = state.currentQIndex + 1;
+            document.getElementById('question_text').innerText = qData.q;
+            
+            // Hint logic
+            const hintContainer = document.getElementById('hint_container');
+            if (state.difficulty.hints && qData.hint) {
+                if (state.difficulty.name === 'medium' && state.hintsUsed >= state.difficulty.maxHints) {
+                    hintContainer.classList.add('hidden');
+                } else {
+                    hintContainer.classList.remove('hidden');
+                    document.getElementById('hint_text').innerText = qData.hint;
+                }
+            } else {
+                hintContainer.classList.add('hidden');
+            }
+
+            // Options rendering
+            const container = document.getElementById('options_container');
+            container.innerHTML = '';
+            
+            // Determine how many options to show based on difficulty
+            let numOptions = state.difficulty.choices;
+            
+            // The correct answer is always at index 0 initially. We need to include it, pick random wrong ones, and shuffle.
+            let optionsToShow = [{ text: qData.options[0], isCorrect: true, originalIndex: 0 }];
+            
+            let wrongOptions = [];
+            for(let i=1; i<qData.options.length; i++) {
+                wrongOptions.push({ text: qData.options[i], isCorrect: false, originalIndex: i });
+            }
+            wrongOptions = wrongOptions.sort(() => Math.random() - 0.5).slice(0, numOptions - 1);
+            
+            optionsToShow = optionsToShow.concat(wrongOptions).sort(() => Math.random() - 0.5);
+            
+            // Save correct index for checking
+            state.currentCorrectVisualIndex = optionsToShow.findIndex(opt => opt.isCorrect);
+
+            optionsToShow.forEach((opt, idx) => {
+                const btn = document.createElement('div');
+                // Number 1-4
+                const num = idx + 1;
+                btn.className = `option-card glass p-4 md:p-6 rounded-2xl flex items-center gap-4 cursor-pointer relative overflow-hidden`;
+                btn.id = `opt_${num}`;
+                btn.innerHTML = `
+                    <div class="w-12 h-12 rounded-full bg-black/40 flex items-center justify-center text-xl font-bold border-2 border-white/20 shrink-0 shadow-inner">
+                        ${num} <i class="fas fa-hand-pointer text-xs ml-1 text-sky-300 opacity-50"></i>
+                    </div>
+                    <div class="text-base md:text-lg font-medium">${opt.text}</div>
+                `;
+                // Allow mouse click for testing fallback
+                btn.onclick = () => submitAnswer(num);
+                container.appendChild(btn);
+            });
+
+            // Start Timer
+            state.timeLeft = state.difficulty.time;
+            state.startTime = Date.now();
+            updateTimerDisplay();
+            
+            clearInterval(state.timerInterval);
+            state.timerInterval = setInterval(() => {
+                state.timeLeft--;
+                updateTimerDisplay();
+                if (state.timeLeft <= 0) {
+                    submitAnswer(-1); // Timeout
+                }
+            }, 1000);
+        }
+
+        function updateTimerDisplay() {
+            const timerEl = document.getElementById('hud_timer');
+            timerEl.innerText = state.timeLeft;
+            if (state.timeLeft <= 5) {
+                timerEl.classList.add('text-red-500');
+            } else {
+                timerEl.classList.remove('text-red-500');
+            }
+        }
+
+        function submitAnswer(choiceNum) {
+            if (state.isProcessingAnswer) return;
+            state.isProcessingAnswer = true;
+            clearInterval(state.timerInterval);
+            
+            // Calculate time used
+            const timeUsedForQ = state.difficulty.time - state.timeLeft;
+            state.totalTimeUsed += timeUsedForQ;
+
+            const isCorrect = choiceNum === (state.currentCorrectVisualIndex + 1);
+            
+            // Highlight options
+            const options = document.getElementById('options_container').children;
+            for(let i=0; i<options.length; i++) {
+                if (i === state.currentCorrectVisualIndex) {
+                    options[i].classList.add('correct');
+                } else if (choiceNum === i + 1) {
+                    options[i].classList.add('wrong');
+                }
+            }
+
+            if (isCorrect) {
+                playSound('correct');
+                state.correctCount++;
+                state.combo++;
+                if (state.combo > state.maxCombo) state.maxCombo = state.combo;
+                
+                // Calculate points: base + time bonus
+                let points = 100 * state.difficulty.multiplier;
+                let timeBonus = state.timeLeft * 2;
+                let comboBonus = state.combo * 10;
+                
+                let totalEarned = points + timeBonus + comboBonus;
+                state.score += totalEarned;
+                state.coins += Math.floor(totalEarned / 10);
+                
+                showFloatingText(`+${totalEarned} XP!`, 'text-green-400');
+            } else {
+                playSound('wrong');
+                state.wrongCount++;
+                state.combo = 0;
+                if (choiceNum === -1) {
+                    showFloatingText(`หมดเวลา!`, 'text-red-400');
+                } else {
+                    showFloatingText(`ผิดพลาด!`, 'text-red-400');
+                }
+            }
+
+            updateHUD();
+
+            setTimeout(() => {
+                state.currentQIndex++;
+                loadQuestion();
+            }, 2000);
+        }
+
+        function updateHUD() {
+            document.getElementById('hud_score').innerText = Math.round(state.score);
+            document.getElementById('hud_combo').innerText = `x${state.combo}`;
+            document.getElementById('hud_coins').innerText = state.coins;
+            
+            // Simple leveling system
+            let level = Math.floor(Math.sqrt(state.score / 100)) + 1;
+            document.getElementById('hud_level').innerText = level;
+            
+            let nextLevelXP = Math.pow(level, 2) * 100;
+            let currentLevelXP = Math.pow(level-1, 2) * 100;
+            let progress = ((state.score - currentLevelXP) / (nextLevelXP - currentLevelXP)) * 100;
+            document.getElementById('hud_xp_bar').style.width = `${Math.max(0, Math.min(100, progress))}%`;
+            
+            if (state.combo > 2) {
+                document.getElementById('hud_combo').parentElement.classList.add('animate-pulse');
+            } else {
+                document.getElementById('hud_combo').parentElement.classList.remove('animate-pulse');
+            }
+        }
+
+        function showFloatingText(text, colorClass) {
+            const el = document.createElement('div');
+            el.className = `absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 text-4xl md:text-6xl font-black ${colorClass} animate-float drop-shadow-2xl z-50 pointer-events-none`;
+            el.style.textShadow = '0 0 20px rgba(0,0,0,0.8)';
+            el.innerText = text;
+            document.getElementById('ui_layer').appendChild(el);
+            setTimeout(() => el.remove(), 1500);
+        }
+
+        
+        function pauseGame() {
+            if(state.screen !== 'play' || state.isProcessingAnswer) return;
+            clearInterval(state.timerInterval);
+            switchScreen('pause');
+            state.pauseTimeLeft = 20;
+            document.getElementById('pause_timer').innerText = state.pauseTimeLeft;
+            
+            state.pauseInterval = setInterval(() => {
+                state.pauseTimeLeft--;
+                document.getElementById('pause_timer').innerText = state.pauseTimeLeft;
+                if(state.pauseTimeLeft <= 0) {
+                    resumeGame();
+                }
+            }, 1000);
+        }
+
+        function resumeGame() {
+            if(state.screen !== 'pause') return;
+            clearInterval(state.pauseInterval);
+            switchScreen('play');
+            // Resume play timer
+            state.timerInterval = setInterval(() => {
+                state.timeLeft--;
+                updateTimerDisplay();
+                if (state.timeLeft <= 0) submitAnswer(-1);
+            }, 1000);
+        }
+
+        function endGame() {
+            clearInterval(state.timerInterval);
+            switchScreen('result');
+            playSound('win');
+            
+            document.getElementById('res_score').innerText = Math.round(state.score);
+            let acc = Math.round((state.correctCount / state.questions.length) * 100) || 0;
+            document.getElementById('res_acc').innerText = `${acc}%`;
+            document.getElementById('res_time').innerText = `${state.totalTimeUsed}s`;
+            document.getElementById('res_coins').innerText = state.coins;
+
+            // Determine Rank
+            let rankTitle = "นักชีววิทยาระดับฝึกหัด";
+            let color = "text-gray-400";
+            if (acc >= 90) { rankTitle = "ปรมาจารย์แห่งดุลยภาพ"; color = "text-yellow-400"; }
+            else if (acc >= 70) { rankTitle = "ผู้เชี่ยวชาญการกรอง"; color = "text-sky-400"; }
+            else if (acc >= 50) { rankTitle = "นักสำรวจร่างกาย"; color = "text-green-400"; }
+            
+            const titleEl = document.getElementById('result_rank_title');
+            titleEl.innerText = rankTitle;
+            titleEl.className = `text-2xl font-bold mb-8 ${color}`;
+
+            // Badges
+            const badgesDiv = document.getElementById('res_badges');
+            badgesDiv.innerHTML = '';
+            
+            const addBadge = (icon, text, colorCls) => {
+                badgesDiv.innerHTML += `
+                    <div class="glass p-2 rounded-xl text-center w-24">
+                        <i class="fas ${icon} text-3xl ${colorCls} mb-1"></i>
+                        <div class="text-[10px] text-gray-300 leading-tight">${text}</div>
+                    </div>`;
+            };
+
+            addBadge('fa-check-circle', 'เล่นจบ', 'text-green-400');
+            if (acc === 100) addBadge('fa-crown', 'Perfect!', 'text-yellow-400');
+            if (state.maxCombo >= 5) addBadge('fa-fire', 'Combo x5', 'text-orange-400');
+            if (state.difficulty.name === 'hard') addBadge('fa-skull', 'Hard Mode', 'text-red-400');
+        }
+
+        function switchScreen(screenName) {
+            state.screen = screenName;
+            ['screen_start', 'screen_set_select', 'screen_difficulty', 'screen_play', 'screen_pause', 'screen_result'].forEach(id => {
+                const el = document.getElementById(id);
+                if(el) el.classList.add('hidden');
+            });
+            const targetEl = document.getElementById(`screen_${screenName}`);
+            if(targetEl) targetEl.classList.remove('hidden');
+            
+            const hud = document.getElementById('hud_top');
+            if(screenName === 'play' || screenName === 'pause') {
+                hud.classList.remove('hidden');
+            } else {
+                hud.classList.add('hidden');
+            }
+        }
+
+        const videoElement = document.getElementById('input_video');
+        const canvasElement = document.getElementById('output_canvas');
+        const canvasCtx = canvasElement.getContext('2d');
+        const gestureProgress = document.getElementById('gesture_progress');
+
+        // Resize canvas to match window
+        function resizeCanvas() {
+            canvasElement.width = window.innerWidth;
+            canvasElement.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        const hands = new Hands({
+            locateFile: (file) => {
+                return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+            }
+        });
+
+        hands.setOptions({
+            maxNumHands: 1,
+            modelComplexity: 1,
+            minDetectionConfidence: 0.7,
+            minTrackingConfidence: 0.7
+        });
+
+        hands.onResults(onResults);
+
+        const camera = new Camera(videoElement, {
+            onFrame: async () => {
+                await hands.send({image: videoElement});
+            },
+            width: 1280,
+            height: 720
+        });
+
+        // Auto start camera
+        document.addEventListener('DOMContentLoaded', () => {
+            camera.start().catch(err => {
+                console.error("Camera error:", err);
+                alert("กรุณาอนุญาตการใช้งานกล้อง เพื่อเล่นเกม");
+            });
+        });
+
+        function onResults(results) {
+            canvasCtx.save();
+            canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+            
+            // Draw video (Mirrored)
+            canvasCtx.translate(canvasElement.width, 0);
+            canvasCtx.scale(-1, 1);
+            canvasCtx.drawImage(results.image, 0, 0, canvasElement.width, canvasElement.height);
+
+            // Draw Safe Zone visualization
+            const safeZoneWidth = 300;
+            const safeZoneHeight = 150;
+            const safeZoneX = (canvasElement.width / 2) - (safeZoneWidth / 2); // Center bottom
+            const safeZoneY = canvasElement.height - safeZoneHeight;
+            
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const landmarks = results.multiHandLandmarks[0];
+                
+                // Draw hand landmarks
+                drawConnectors(canvasCtx, landmarks, HAND_CONNECTIONS, {color: '#ffffff', lineWidth: 2});
+                drawLandmarks(canvasCtx, landmarks, {color: '#38bdf8', lineWidth: 1, radius: 3});
+
+                // Detect Safe Zone (using wrist landmark 0)
+                // Need to convert normalized coordinates to pixel coordinates
+                const wristX = landmarks[0].x * canvasElement.width;
+                const wristY = landmarks[0].y * canvasElement.height;
+                
+                // Note: Canvas is mirrored, so logic for X is flipped. 
+                // Since safe zone is centered, it doesn't matter much.
+                if (wristY > safeZoneY && wristX > safeZoneX && wristX < safeZoneX + safeZoneWidth) {
+                    state.isSafeZoneActive = true;
+                    document.getElementById('safe_zone_ui').classList.add('safe-zone-active');
+                    resetGesture();
+                } else {
+                    state.isSafeZoneActive = false;
+                    document.getElementById('safe_zone_ui').classList.remove('safe-zone-active');
+                    
+                    // Process Fingers
+                    processGestures(landmarks);
+                }
+            } else {
+                state.isSafeZoneActive = false;
+                document.getElementById('safe_zone_ui').classList.remove('safe-zone-active');
+                resetGesture();
+            }
+
+            canvasCtx.restore();
+        }
+
+        function processGestures(landmarks) {
+            // Count fingers
+            let fingersUp = 0;
+            
+            // Thumb (Logic: distance from palm center vs tip)
+            // Simpler logic for mirrored camera: Check if thumb tip x is outer than index base x
+            const isThumbUp = landmarks[4].x < landmarks[5].x; // Adjust based on left/right hand if needed, simplified here
+            
+            // Fingers (Tip y < PIP y)
+            const isIndexUp = landmarks[8].y < landmarks[6].y;
+            const isMiddleUp = landmarks[12].y < landmarks[10].y;
+            const isRingUp = landmarks[16].y < landmarks[14].y;
+            const isPinkyUp = landmarks[20].y < landmarks[18].y;
+
+            if(isIndexUp) fingersUp++;
+            if(isMiddleUp) fingersUp++;
+            if(isRingUp) fingersUp++;
+            if(isPinkyUp) fingersUp++;
+            // Note: Thumb is not counted for 1-4 to make it easier for kids (index, middle, ring, pinky)
+
+            let currentGesture = -1;
+            
+            if (!isIndexUp && !isMiddleUp && !isRingUp && !isPinkyUp && !isThumbUp) {
+                currentGesture = 0; // Fist
+            } else if (fingersUp > 0 && fingersUp <= 4) {
+                currentGesture = fingersUp;
+            }
+
+            // Handle Gesture State Machine
+            if (currentGesture !== -1 && !state.isProcessingAnswer) {
+                if (currentGesture === state.lastGesture) {
+                    state.gestureHoldTimer++;
+                    
+                    // Visual Feedback Ring
+                    // Position ring at index finger tip, accounting for mirrored canvas mapping to screen DOM
+                    const ix = (1 - landmarks[8].x) * window.innerWidth;
+                    const iy = landmarks[8].y * window.innerHeight;
+                    
+                    gestureProgress.style.display = 'block';
+                    gestureProgress.style.left = `${ix - 30}px`;
+                    gestureProgress.style.top = `${iy - 30}px`;
+                    
+                    // Scale ring based on hold time
+                    let scale = 1 + (state.gestureHoldTimer / 30);
+                    gestureProgress.style.transform = `scale(${scale})`;
+
+                    // Trigger Threshold (~1.5 seconds at 30fps)
+                    if (state.gestureHoldTimer > 40) {
+                        executeAction(currentGesture);
+                        resetGesture();
+                    }
+                } else {
+                    state.lastGesture = currentGesture;
+                    state.gestureHoldTimer = 0;
+                }
+            } else {
+                resetGesture();
+            }
+        }
+
+        function resetGesture() {
+            state.gestureHoldTimer = 0;
+            state.lastGesture = -1;
+            gestureProgress.style.display = 'none';
+        }
+
+        function executeAction(gestureCode) {
+            playSound('pop');
+            // Map gesture to screen logic
+            if (state.screen === 'start' && gestureCode === 0) {
+                switchScreen('set_select');
+            } 
+            else if (state.screen === 'set_select') {
+                if (gestureCode >= 1 && gestureCode <= 4) {
+                    selectQuestionSet(gestureCode - 1); // Index 0-3
+                }
+            }
+            else if (state.screen === 'difficulty') {
+                if (gestureCode === 1) selectDifficulty('easy');
+                else if (gestureCode === 2) selectDifficulty('medium');
+                else if (gestureCode === 3) selectDifficulty('hard');
+            }
+            else if (state.screen === 'pause' && gestureCode === 0) {
+                resumeGame();
+            }
+            else if (state.screen === 'play') {
+                if (gestureCode >= 1 && gestureCode <= state.difficulty.choices) {
+                    // Visually select the card
+                    const card = document.getElementById(`opt_${gestureCode}`);
+                    if(card) {
+                        card.classList.add('selected');
+                        submitAnswer(gestureCode);
+                    }
+                }
+            }
+        }
+
+        function downloadResult() {
+            const btn = event.currentTarget;
+            const originalText = btn.innerHTML;
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-2"></i>กำลังประมวลผล...';
+            
+            // Hide some buttons temporarily for clean screenshot
+            btn.parentElement.classList.add('hidden');
+            
+            const resultCard = document.getElementById('result-card');
+            
+            html2canvas(resultCard, {
+                backgroundColor: '#0f172a',
+                scale: 2 // High quality
+            }).then(canvas => {
+                // Restore buttons
+                btn.parentElement.classList.remove('hidden');
+                btn.innerHTML = originalText;
+                
+                const link = document.createElement('a');
+                link.download = `Bio_Result_${Date.now()}.png`;
+                link.href = canvas.toDataURL('image/png');
+                link.click();
+            });
+        }
+
+    </script>
+</body>
+</html>
